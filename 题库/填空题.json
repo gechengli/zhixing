@@ -1,0 +1,24 @@
+[
+  {
+    "id": "填DEMO0",
+    "variant": false,
+    "type": "填",
+    "topic": 0,
+    "title": "标签数量 9",
+    "why": "把 9 与 2 相加。",
+    "rating": [
+      1,
+      "整数运算"
+    ],
+    "desc": "填写运算符，使表达式表示两批标签总数。",
+    "code": "int total = 9 ____ 2;",
+    "key": [
+      "+"
+    ],
+    "related": [
+      "填DEMO1",
+      "填DEMO2",
+      "填DEMO3"
+    ]
+  }
+]

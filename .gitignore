@@ -1,0 +1,14 @@
+/workspace/
+/models/
+/runtime/
+/publish/
+/app/semantic_vendor/
+/app/semantic.jar
+/app/zx_gate.exe
+**/__pycache__/
+**/bin/
+**/obj/
+*.pyc
+*.log
+.env
+.env.*

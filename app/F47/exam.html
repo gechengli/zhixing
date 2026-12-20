@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>模拟考试 · 知行练习室</title>
+<style>
+:root{color-scheme:dark;--mono:Consolas,"Liberation Mono",monospace;--mint:#75e2c2;--line:#303e55;--muted:#a3b4cd}
+*{box-sizing:border-box}
+body{margin:0;background:#0d1420;color:#edf4ff;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+header{z-index:2;position:sticky;top:0;background:#101927fa;border-bottom:1px solid var(--line)}
+header>div,main{width:min(94%,1280px);margin:auto}
+header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header>div{min-height:72px;font-weight:600}
+header b,.accent{color:var(--mint)}
+#clock{font:600 23px var(--mono);color:var(--mint);font-variant-numeric:tabular-nums}
+#clock.warn{color:#ffbd7b}
+main{padding:32px 0 70px}
+h1,h2,p,pre{margin:0 0 18px}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.35;margin-top:12px}
+h2{font-size:21px;line-height:1.65}
+small,.muted,#message,summary{font-size:14px;color:var(--muted)}
+#message{max-width:48%;overflow-wrap:anywhere}
+#message.error{color:#ffba92}
+button,input{font:inherit;color:inherit;padding:9px 15px;border:1px solid #3b4d69;background:#1d2a3e;border-radius:10px;cursor:pointer}
+button:hover,button:focus-visible,input:focus{border-color:#8dbaff;outline:1px solid #8dbaff}
+button.primary,.pick.chosen{color:#11201f;background:var(--mint);border-color:var(--mint);font-weight:650}
+button:disabled{opacity:.45;cursor:default}
+section,aside,article{border:1px solid var(--line);background:#151f30;padding:clamp(18px,2vw,30px);border-radius:18px;min-width:0}
+.cards,.desk,.split,.numbers{display:grid;gap:18px}
+.cards{grid-template-columns:repeat(3,1fr);margin:30px 0}
+.cards article{background:radial-gradient(ellipse at 100% 0%,#284561,transparent 70%),#162235;display:flex;flex-direction:column;gap:14px}
+.cards article p{flex:1;color:#c0cfe2}
+.cards strong{font:500 36px var(--mono);color:#91c4ff}
+.cards article:nth-child(2) strong{color:var(--mint)}
+.cards article:nth-child(3) strong{color:#ceb8ff}
+.desk{grid-template-columns:minmax(0,1fr) 248px;align-items:start}
+aside{position:sticky;top:92px;padding:18px}
+.numbers{grid-template-columns:repeat(5,1fr);gap:6px;margin:8px 0 16px}
+.numbers button{padding:7px 0;position:relative;font:15px/1.4 var(--mono);border-radius:7px}
+.done{background:#174340;color:var(--mint);border-color:#2b7469}
+.numbers .here{outline:2px solid #95c5ff}
+.flag:after{content:"";background:#ffc274;width:7px;height:7px;border-radius:9px;position:absolute;right:1px;top:1px}
+aside .primary{width:100%;margin-top:16px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:15px/1.7 var(--mono);background:#0c1320;border-radius:10px;padding:18px}
+.pick{width:100%;display:flex;text-align:left;gap:16px;padding:13px 16px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.title{margin:0 0 22px;color:#9dc8ff}
+input:not([type=checkbox]){cursor:text;width:100%;font-family:var(--mono);display:block;margin:6px 0 14px}
+.nav{margin-top:26px;border-top:1px solid var(--line);padding-top:16px}
+.split{grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start}
+.split>*{min-width:0}
+#editorBox{height:clamp(320px,48vh,680px);background:#10141a;border:1px solid var(--line);border-radius:10px;margin:10px 0}
+#editorBox:focus-within{border-color:#8dbaff}
+#studio{min-width:0}
+details{margin:10px 0}
+summary{cursor:pointer}
+.result{border-top:1px solid var(--line);padding-top:16px}
+.result summary{font-size:16px;color:#c3dafa}
+.result p{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:1100px){.split{grid-template-columns:1fr}.desk{grid-template-columns:minmax(0,1fr) 222px}}
+@media(max-width:760px){.cards,.desk{grid-template-columns:1fr}aside{position:static}.numbers{grid-template-columns:repeat(10,1fr)}header>div{gap:5px;padding:9px 0;min-height:50px}#message{order:3;max-width:none;width:100%;font-size:12px}main{padding-top:16px}#clock{font-size:19px}}
+@media(max-width:460px){.numbers{grid-template-columns:repeat(5,1fr)}button{padding:8px 10px}.row{gap:6px}}
+/*EDITOR_CSS*/
+@media(forced-colors:active){#studio #paint{visibility:hidden}#studio #code{color:CanvasText}}
+</style></head>
+<body><header><div><span><b>知行</b>　/　模拟考试</span><span id="message" role="status"></span><span id="clock">C11</span></div></header>
+<main id="app"></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),app=$('app'),state={};
+const esc=s=>String(s??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const notice=(t,error=true)=>{$('message').textContent=t;$('message').className=error?'error':''};
+const save=()=>{};
+/*EDITOR_JS*/
+let s,queue=Promise.resolve(),end=0,dirty=false,delayed,tickTimer,version=0,checking=false;
+const bc=new BroadcastChannel('zx47-'+location.hash);
+window.zhixingClose=async()=>{
+ if(s?.status==='active'){await saveNow();if(dirty)return notice('答卷尚未保存，请重试。');}
+ const result=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Session':location.hash.slice(1)},body:JSON.stringify({action:'quit'})});
+ if(!result.ok)notice('评分尚在进行，请稍后关闭。');
+};
+async function api(op,data={}){
+ const r=await fetch('/api',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',
+ headers:{'Content-Type':'application/json','X-Session':location.hash.slice(1)},
+ body:JSON.stringify({action:'mock47',op,...data})});
+ const v=await r.json();if(!r.ok)throw Error(v.error||'请求失败');return v
+}
+function button(id,text,cls=''){return '<button id="'+id+'" class="'+cls+'">'+text+'</button>'}
+function setClock(v){end=performance.now()+v.deadline-v.serverNow}
+function timer(){
+ if(s?.status!=='active')return;
+ const left=Math.max(0,Math.ceil((end-performance.now())/1000));
+ $('clock').textContent=[Math.floor(left/3600),Math.floor(left/60)%60,left%60].map(x=>String(x).padStart(2,'0')).join(':');
+ $('clock').className=left<600?'warn':'';
+ if(!left){app.inert=true;refresh()}
+}
+function refresh(){
+ if(checking)return;
+ checking=true;
+ queue=queue.then(async()=>{
+   if(s?.status!=='active')return;
+   const v=await api('status');
+   if(v.status==='active'){
+     if(v.attempt!==s.attempt||v.rev!==s.rev){app.inert=true;notice('另一窗口已更新本卷，请刷新。');return}
+     setClock(v);app.inert=false
+   }else show(v)
+ }).catch(e=>notice(e.message)).finally(()=>checking=false)
+}
+function show(v){
+ clearTimeout(tickTimer);clearTimeout(delayed);delayed=null;
+ s=v;app.inert=false;dirty=false;
+ $('clock').textContent='C11';$('clock').className='';notice('',false);
+ if(s.status==='list')return list();
+ if(s.status==='active'){setClock(v);timer();render();return}
+ if(s.status==='graded')return result();
+ if(s.status==='sealed'){
+   app.innerHTML='<section><h1>'+(s.reason==='timeout'?'时间到，已自动交卷':'已交卷')+'</h1>'+
+    (s.retry?'<p>上次评分未完成。请确认编译器可用后重新评分。</p>'+button('retry','重新评分'):
+    '<p>正在统一评测 C11 代码，请稍候。</p>')+'</section>';
+   if(s.retry)$('retry').onclick=()=>action('retry',{attempt:s.attempt});else tickTimer=setTimeout(()=>action('status'),800)
+ }else action('list')
+}
+async function action(op,data){
+ app.inert=true;
+ try{const v=await api(op,data);if(op==='start')bc.postMessage('start');show(v)}
+ catch(e){notice(e.message+' 可刷新重试。');app.inert=false}
+}
+function list(){
+ app.innerHTML='<div class="row"><small>深夜实验台　/　C11</small>'+button('home','返回练习室')+'</div><h1>选择一份试卷</h1>'+
+ '<p>120 分钟 · 26 题 · 100 分　个人自测，非学校监考。</p>'+
+ '<div class="muted">20 道单选 × 2 分　/　2 道填空 × 2 空 × 5 分　/　4 道编程 × 10 分<br>整卷统一倒计时，关闭页面也会计时。到时提交已保存的答案。考试期间没有 AI 和对错提示。<br>仅提交本人可信代码，交卷后会在本机运行。每道编程题须通过全部测试。填空按参考写法和已收录的等价式判分。</div>'+
+ '<div class="cards">'+s.papers.map((p,i)=>'<article><strong>0'+(i+1)+' / '+p.id.slice(-1)+'</strong><h2>'+esc(p.title)+'</h2><p>'+esc(p.description)+'</p>'+button(p.id,'开始 '+p.id.slice(-1)+' 卷　→','primary')+'</article>').join('')+'</div>'+
+ '<section><h2>模拟成绩</h2>'+(s.scores.map(v=>'<p class="row"><span>'+esc(v.paper)+'　'+new Date(v.submittedAt).toLocaleString()+'</span><b>'+v.score+' 分</b></p>').join('')||'<span class="muted">完成一份试卷后，成绩会单独保存在这里。</span>')+
+ (s.scores.length?button('latest','查看最近一次解析'):'')+'</section>';
+ $('home').onclick=()=>location.replace('/'+location.hash);
+ if($('latest'))$('latest').onclick=()=>action('status');
+ if(!s.papers.length)notice('此源码副本未附试卷。',false);
+ else if(!s.compiler)notice('未检测到 C 编译器，暂不能开考。');
+ for(const p of s.papers){
+  $(p.id).disabled=!s.compiler;
+  $(p.id).onclick=()=>{if(confirm('开始后计时不暂停。新场次会替换上次答卷，保留成绩。确定开始？'))action('start',{paper:p.id})}
+ }
+}
+function answered(q){
+ const v=s.answers[q.id];
+ return Array.isArray(v)?v.every(x=>x.trim()):!!v?.trim()
+}
+function cards(){
+ const qs=s.sheet.questions;
+ $('card').innerHTML='<b>答题卡　'+qs.filter(answered).length+' / 26</b>'+
+ [[0,20,'单选'],[20,22,'填空'],[22,26,'编程']].map(([a,b,name])=>'<div><small>'+name+'</small><div class="numbers">'+qs.slice(a,b).map((q,j)=>{
+    const mark=s.marks.includes(q.id);
+    return '<button aria-label="第 '+(a+j+1)+' 题 '+(answered(q)?'已答':'未答')+(mark?' 已标记':'')+'" data-pos="'+(a+j)+'" class="'+(a+j===s.pos?'here ':'')+(answered(q)?'done ':'')+(mark?'flag':'')+'">'+(a+j+1)+'</button>'
+ }).join('')+'</div></div>').join('')+'<small>绿色已答 · 灰色未答 · 橙点标记</small>'+button('submit','交卷','primary');
+ for(const b of document.querySelectorAll('[data-pos]'))b.onclick=()=>move(Number(b.dataset.pos));
+ $('submit').onclick=()=>{
+  if(confirm('还有 '+(26-qs.filter(answered).length)+' 题未答完。确定整卷交卷并在本机评测代码？'))saveNow(true)
+ }
+}
+function move(i){s.pos=i;render();changed(true);window.scrollTo(0,0)}
+function problem(q){
+ let out='<h2>'+esc(q.title)+'</h2>';
+ if(q.type==='编'){
+   return out+q.fields.slice(1).map((x,i)=>'<small>'+['要求','输入','输出','范围与说明'][i]+'</small><p>'+esc(x)+'</p>').join('')+
+   q.io.map(([a,b],i)=>'<small>样例 '+(i+1)+' · 输入</small><pre>'+esc(a)+'</pre><small>输出</small><pre>'+esc(b)+'</pre>').join('')
+ }
+ if(q.desc)out+='<p>'+esc(q.desc)+'</p>';
+ if(q.adapt)out+='<p class="muted">'+esc(q.adapt)+'</p>';
+ if(q.code)out+='<pre>'+esc(q.code)+'</pre>';
+ return out
+}
+function render(){
+ const i=s.pos,q=s.sheet.questions[i],v=s.answers[q.id];
+ let content=problem(q);
+ if(q.type==='选')content+=q.opt.map((x,j)=>'<button class="pick '+(v==='ABCD'[j]?'chosen':'')+'" data-pick="'+'ABCD'[j]+'"><b>'+'ABCD'[j]+'</b><span>'+esc(x)+'</span></button>').join('');
+ if(q.type==='填')content+=['①','②'].map((n,j)=>'<label>'+n+'　5 分<input autocomplete="off" maxlength="160" id="part'+j+'" value="'+esc(v?.[j])+'"></label>').join('');
+ if(q.type==='编')content='<div class="split"><div>'+content+'</div><div id="studio"><div class="row"><b>main.c　·　C11</b><small id="position"></small></div>'+
+ '<div id="editorBox"><div id="activeLine"></div><div class="gutter"><pre id="lines" aria-hidden="true"></pre></div><div id="codeLayer"><pre id="paint" aria-hidden="true"></pre><textarea id="code" wrap="off" spellcheck="false" aria-label="C11 代码" maxlength="131072"></textarea></div></div>'+
+ '<small>使用整卷时间，交卷后运行。Ctrl + Enter 保存。</small><details id="editPrefs"><summary>编辑设置</summary><label><input type="checkbox" id="autoPair">括号配对</label>　<label><input type="checkbox" id="smartIndent">智能缩进</label></details></div></div>';
+ app.innerHTML='<div class="desk"><section><div class="row title"><b>'+s.paper+'　/　'+(i+1)+'　'+({选:'单选',填:'填空',编:'编程'})[q.type]+' · '+q.points+' 分</b>'+button('flag',s.marks.includes(q.id)?'取消标记':'标记')+'</div>'+content+
+ '<div class="row nav">'+button('prev','← 上一题')+button('next',i===25?'查看题卡':'下一题 →')+'</div></section><aside id="card"></aside></div>';
+ $('prev').disabled=!i;$('prev').onclick=()=>move(i-1);
+ $('next').onclick=()=>i===25?$('submit').focus():move(i+1);
+ $('flag').onclick=()=>{
+   const marked=s.marks.includes(q.id);
+   s.marks=marked?s.marks.filter(x=>x!==q.id):[...s.marks,q.id];
+   $('flag').textContent=marked?'标记':'取消标记';changed(true)
+ };
+ for(const b of document.querySelectorAll('[data-pick]'))b.onclick=()=>{
+   s.answers[q.id]=s.answers[q.id]===b.dataset.pick?'':b.dataset.pick;
+   for(const item of document.querySelectorAll('[data-pick]'))item.classList.toggle('chosen',s.answers[q.id]===item.dataset.pick);
+   changed(true)
+ };
+ if(q.type==='填')for(let j=0;j<2;j++)$('part'+j).oninput=()=>{s.answers[q.id]=[$('part0').value,$('part1').value];changed()};
+ if(q.type==='编'){
+   const c=$('code');c.value=v||'';manualEntry(c);bindSmartCode(c,'c');c.onscroll=caret;
+   c.oninput=()=>{lines();s.answers[q.id]=c.value;changed()};lines()
+ }
+ cards()
+}
+function changed(immediate=false){
+ version++;dirty=true;notice('保存中…',false);cards();
+ if(immediate||end-performance.now()<3000)saveNow();
+ else if(!delayed)delayed=setTimeout(()=>saveNow(),150)
+}
+function saveNow(submit=false){
+ clearTimeout(delayed);delayed=null;
+ if(submit)app.inert=true;
+ queue=queue.then(async()=>{
+   if(s.status!=='active'||(!dirty&&!submit))return;
+   const v=version;
+   const r=await api(submit?'submit':'save',{attempt:s.attempt,rev:s.rev,answers:s.answers,pos:s.pos,marks:s.marks});
+   if(r.status!=='active'){show(r);return}
+   s.rev=r.rev;setClock(r);
+   if(v===version){dirty=false;notice('本卷已保存',false)}
+ }).catch(e=>{notice(e.message+' 请检查并重试。');app.inert=false});
+ return queue
+}
+function result(){
+ app.innerHTML='<div class="row"><h1>'+s.paper+'　<span class="accent">'+s.result.score+' / 100</span></h1>'+button('back','选择试卷')+button('home','返回练习室')+'</div><p>'+(s.reason==='timeout'?'时间到，已自动交卷':'已交卷')+'　·　模拟成绩单独保存。编程方法和未收录的等价填法请自行核对。</p><section>'+
+ s.result.rows.map((r,i)=>{
+ const q=s.sheet.questions[i],v=s.answers[q.id];
+ return '<details class="result"><summary>'+r.id+'　'+r.points+' / '+q.points+' 分　'+esc(r.topic)+'　'+esc(r.verdict||'')+'</summary>'+
+ problem(q)+(q.opt?q.opt.map((x,j)=>'<p>'+'ABCD'[j]+'　'+esc(x)+'</p>').join(''):'')+
+ '<small>作答</small><pre>'+esc(Array.isArray(v)?v.join('　｜　'):v||'未答')+'</pre><small>参考 · '+esc(r.source)+'</small><pre>'+esc(r.ref||(Array.isArray(r.key)?r.key.join('　｜　'):r.key))+'</pre>'+
+ (r.per?'<p>分空得分　'+r.per.join(' / ')+'</p>':'')+(r.diagnostic?'<pre>'+esc(r.diagnostic)+'</pre>':'')+'<p>'+esc(r.why)+'</p></details>'
+ }).join('')+'</section>';
+ $('home').onclick=()=>location.replace('/'+location.hash);
+ $('back').onclick=()=>action('list');window.scrollTo(0,0)
+}
+addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+addEventListener('pageshow',e=>{if(e.persisted)location.reload()});
+document.addEventListener('visibilitychange',()=>{if(s?.status==='active'){if(document.hidden)saveNow();else refresh()}});
+bc.onmessage=e=>{if(e.data==='start')location.reload()};
+setInterval(timer,250);
+setInterval(()=>{if(s?.status==='active')refresh()},10000);
+action('list');
+</script></body></html>
