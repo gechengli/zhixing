@@ -91,6 +91,12 @@ class Desktop:
     def blocked(self):
         return self.in_progress() or self.s.BUSY.locked() or self.s.TIMERS.review_blocked()
 
+    def skip_update(self):
+        try:
+            return self.active() or self.blocked() or self.s.UPDATES.active.locked()
+        except Exception:
+            return True
+
     def local_permission(self):
         return self.accepted and not self.blocked() and getattr(self.context,'authorized',False)
 
@@ -326,7 +332,7 @@ class Desktop:
                 if self.s.REVIEW_BUSY.locked() or (exam.state and exam.state['status']=='sealed' and exam.worker and exam.worker.is_alive()):
                     raise ValueError('请等待评分或复盘完成。')
                 with self.lock:
-                    self.skip_install=self.active() or self.blocked() or self.s.UPDATES.active.locked()
+                    self.skip_install=self.skip_update()
                     result=regular(d)
                     self.quitting=True
                     return result
@@ -355,4 +361,3 @@ class Desktop:
         self.catalog.clear()
         self.online.close()
         self.local.close()
-

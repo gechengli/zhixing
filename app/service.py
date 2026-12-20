@@ -45,6 +45,8 @@ def readfile(path,limit):
 def atomic(path,raw):
     with tempfile.NamedTemporaryFile(dir=HOME,delete=False) as f:
         f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
     try:os.replace(f.name,path)
     finally:Path(f.name).unlink(missing_ok=True)
 TIMERS=exam_timer.ExamTimers(HOME,readfile,atomic)
@@ -96,13 +98,15 @@ def route(data):
             return dict(rev=digest(raw))
     if act=='quit':
         if BUSY.locked():raise ValueError('请等待本次运行结束。')
+        try:TIMERS.stop()
+        except (OSError,ValueError):pass
         threading.Thread(target=server.shutdown,daemon=True).start()
         return dict(done=True)
     if act=='semantic':return semantic.query(data)
     if act=='timer':
-        if set(data)!={'action','id','op'} or data['id'] not in QUESTIONS:
+        if data.keys()-{'action','id','op','owner','seq'} or data.get('id') not in QUESTIONS:
             raise ValueError('无效的编程题计时请求。')
-        return TIMERS.request(data['id'],data['op'])
+        return TIMERS.request(data['id'],data['op'],data.get('owner'),data.get('seq'))
     if act=='judgeProgress':
         key=progress_key(data)
         with JUDGE_LOCK:
@@ -135,7 +139,7 @@ def route(data):
             if type(index)!=int or not 0<=index<len(samples):
                 raise ValueError('样例编号无效。')
             samples=[samples[index]]
-        active=TIMERS.begin(data['id'],submit=(act=='submit'))
+        active=TIMERS.begin(data['id'],data.get('timerOwner'),submit=(act=='submit'))
         if active['status']=='expired':
             return dict(timedOut=True,timer=active)
         if active['status']=='passed':
@@ -214,6 +218,7 @@ if __name__=='__main__':
     if sys.stdout:print('正在检测 C 编译器，请稍候…',flush=True)
     TOOL=runner.compiler()
     semantic.TOOL_ENV=TOOL[1] or {}
+    semantic.COMPILER=TOOL[0]
     LANGUAGES=runner.tools_for(TOOL[0])
     import desktop_integration
     desktop=desktop_integration.Desktop(sys.modules[__name__])
@@ -229,9 +234,11 @@ if __name__=='__main__':
         try:server.serve_forever(poll_interval=.2)
         except KeyboardInterrupt:pass
         finally:
+            try:TIMERS.stop()
+            except (OSError,ValueError):pass
             desktop.close()
             semantic.close()
+            runner.close()
             if desktop.quitting:
-                UPDATES.finish(desktop.skip_install or desktop.blocked() or desktop.active()
+                UPDATES.finish(desktop.skip_install or desktop.skip_update()
                                or desktop.worker is not None and desktop.worker.is_alive())
-

@@ -1,6 +1,7 @@
 """Private, local single-document LSP bridge. Never evaluate or link a draft."""
 import os
 import json
+import io
 import queue
 import re
 import subprocess
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from contextlib import ExitStack
 from urllib.parse import unquote
 
 try:
@@ -35,13 +37,15 @@ def discover():
 
 EXE = discover()
 TOOL_ENV = {}
+COMPILER = None
 _lock = threading.Lock()
 _client = None
 _retry = 0
 
 
 def available():
-    result = {'cpp':bool(EXE),'c':bool(EXE)}
+    supported = os.name == 'nt' and bool(EXE)
+    result = {'cpp':supported,'c':supported}
     if extra:
         try:
             flags = extra.available()
@@ -121,8 +125,7 @@ def read_messages(pipe, inbox):
 
 class Client:
     def __init__(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix='zx_lsp_',ignore_cleanup_errors=True)
-        self.root = Path(self.tmp.name).resolve()
+        self.resources = ExitStack()
         self.proc = None
         self.events = queue.Queue(96)
         self.serial = self.version = 0
@@ -136,35 +139,32 @@ class Client:
             raise
 
     def start(self):
+        if os.name != 'nt':
+            raise OSError('当前系统没有可用的 C/C++ 语义沙箱。')
+        import judge_sandbox
+        box, executable, self.root, includes = self.resources.enter_context(
+            judge_sandbox.assist(EXE, COMPILER, TOOL_ENV))
         wd = str(self.root)
-        source = TOOL_ENV if TOOL_ENV else os.environ
-        env = {k.upper():v for k,v in source.items() if k.upper() in
-               ('SYSTEMROOT','WINDIR','PROGRAMFILES','PROGRAMFILES(X86)','SYSTEMDRIVE','LD_LIBRARY_PATH','LANG')}
-        env.update(HOME=wd,USERPROFILE=wd,TEMP=wd,TMP=wd,TMPDIR=wd,XDG_CACHE_HOME=wd,
-                   XDG_CONFIG_HOME=wd,APPDATA=wd,LOCALAPPDATA=wd)
-        env['PATH'] = str(EXE.parent)+os.pathsep+(str(Path(env.get('SYSTEMROOT',r'C:\Windows'))/'System32') if os.name=='nt' else '/usr/bin:/bin')
-        if os.name=='nt':
-            for key in ('INCLUDE','VCTOOLSINSTALLDIR','VCINSTALLDIR','WINDOWSSDKDIR','WINDOWSSDKVERSION','UNIVERSALCRTSDKDIR','UCRTVERSION','VSINSTALLDIR'):
-                if source.get(key):env[key]=source[key]
         # The compilation database and driver names are fixed here, never from the page.
         commands = []
         for ext,std in (('c','c11'),('cpp','c++17')):
             file = self.root/('main.'+ext)
             file.touch()
-            driver = EXE.with_name(('clang++' if ext=='cpp' else 'clang')+('.exe' if os.name=='nt' else ''))
+            driver = Path(executable).with_name(('clang++' if ext=='cpp' else 'clang')+'.exe')
             args = [str(driver),'-std='+std,'-fsyntax-only','-Wall','-ferror-limit=16']
-            if os.name=='nt' and env.get('INCLUDE'):
-                for folder in env['INCLUDE'].split(';'):
-                    if folder and Path(folder).is_absolute():
-                        args.extend(['-isystem',folder])
+            for folder in includes:
+                args.extend(['-isystem',folder])
             commands.append(dict(directory=wd,file=str(file),arguments=args+[str(file)]))
         (self.root/'compile_commands.json').write_text(json.dumps(commands),encoding='utf-8')
-        args = [str(EXE),'--enable-config=false','--compile-commands-dir='+wd,
+        args = [executable,'--enable-config=false','--compile-commands-dir='+wd,
                 '--background-index=false','--pch-storage=memory','--header-insertion=never',
                 '--completion-parse=always','--limit-results=64','--offset-encoding=utf-16','--log=error','-j=2']
-        self.proc = subprocess.Popen(args,cwd=wd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        self.proc = self.resources.enter_context(box.open(args, self.root, {}, 30, 1024 << 20,
+                                                          capture_errors=False))
+        self.proc.stdout = self.resources.enter_context(io.BufferedReader(self.proc.stdout))
+        self.proc.stdin = self.resources.enter_context(io.BufferedWriter(self.proc.stdin))
         threading.Thread(target=read_messages,args=(self.proc.stdout,self.events),daemon=True).start()
+        self.expires = time.monotonic()+13
         caps = dict(textDocument=dict(hover=dict(contentFormat=['plaintext']),
                     publishDiagnostics=dict(versionSupport=True),
                     completion=dict(completionItem=dict(snippetSupport=False)),
@@ -189,7 +189,7 @@ class Client:
                 try:self.proc.stdin.close()
                 except OSError:pass
             self.proc.stdout.close()
-        self.tmp.cleanup()
+        self.resources.close()
 
     def send(self,method,params,**kw):
         payload = json.dumps(dict(jsonrpc='2.0',method=method,params=params,**kw),ensure_ascii=False).encode()
@@ -320,7 +320,7 @@ def query(data):
             _client = Client()
         return _client.query(lang,code,data['op'],pos)
     except Exception:
-        _retry = time.monotonic()+15
+        _retry = time.monotonic()+60
         if _client:
             _client.close()
             _client = None
@@ -337,4 +337,3 @@ def close():
             _client = None
     if extra:
         extra.close()
-

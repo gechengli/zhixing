@@ -33,4 +33,3 @@ def cards(state):
 def preview_card(preview):
     return dict(destination=preview['recipient'],model=preview['model'],
                 preview=preview['payload'],previewId=preview['token'])
-

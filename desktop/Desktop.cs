@@ -229,13 +229,19 @@ sealed class Desktop : Form
             }
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             startup.CancelAfter(TimeSpan.FromSeconds(90));
-            string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Zhixing", "DesktopWebView2");
+            string profile = Path.Combine(workspace, "DesktopWebView2");
             var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile).WaitAsync(startup.Token);
             await view.EnsureCoreWebView2Async(environment).WaitAsync(startup.Token);
             Configure();
             await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(FullscreenKeys).WaitAsync(startup.Token);
-            var info = new ProcessStartInfo(Path.Combine(root, "runtime", "python.exe"))
+            string python = Environment.GetEnvironmentVariable("ZHIXING_PYTHON")
+                ?? Path.Combine(root, "runtime", "python.exe");
+            if (!Path.IsPathFullyQualified(python) || !File.Exists(python))
+            {
+                Fail("请配置官方 CPython 3.13 x64 的完整路径，或将官方嵌入版放在 runtime 目录。");
+                return;
+            }
+            var info = new ProcessStartInfo(python)
             {
                 WorkingDirectory = root, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardError = true, RedirectStandardOutput = true, StandardOutputEncoding = Encoding.UTF8

@@ -287,4 +287,3 @@ class OnlineReview:
         except Exception:
             pass
         raise ReviewError('无法完成操作，请检查配置与本机文件权限。')
-

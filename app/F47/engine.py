@@ -66,6 +66,8 @@ class Exam:
                     summary={k:s[k] for k in ('attempt','paper','submittedAt','reason')}
                     persist(self.home/('score-'+s['attempt']+'.json'),dict(summary,score=result['score']))
                     self.commit(dict(s,status='graded',result=result))
+        except OSError as ex:
+            with self.lock:self.error=str(ex)
         except Exception:
             with self.lock:self.error=True
 
@@ -88,7 +90,9 @@ class Exam:
         if s['status']=='graded' and full:keys+=['result']
         v={k:deepcopy(s[k]) for k in keys if k in s}
         if full:v['sheet']=deepcopy(self.papers[s['paper']])
-        if s['status']=='sealed':v['retry']=self.error or self.worker is None
+        if s['status']=='sealed':
+            v['retry']=bool(self.error or self.worker is None)
+            if isinstance(self.error,str):v['gradingError']=self.error
         return dict(v,serverNow=now)
 
     def checked(self,s,data):

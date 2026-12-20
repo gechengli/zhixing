@@ -8,4 +8,3 @@ if __name__=='__main__':
         if os.name!='nt' or '--no-browser' in sys.argv:raise
         import ctypes
         ctypes.windll.user32.MessageBoxW(None,'无法启动练习室。请检查是否已完整解压、文件夹是否可写。\n'+str(exc),'知行 · C 语言练习室',16)
-

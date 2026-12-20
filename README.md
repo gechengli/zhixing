@@ -4,15 +4,9 @@
 
 此源码副本附原创的灯具清点演示题，包含一道编程题、一道选择题、一道填空题和六道关联变式。保留模拟考试界面与引擎，试卷列表为空。使用自己有权使用的题库内容。题库中的自编程题 JSON 以 U 加数字作为 ID，io 和 fixed 分别保存样例和固定测试的输入输出对，pool 和 draw 可用于追加抽测。选项和填空的文件格式可参考相应演示文件。
 
-## 在 Windows x64 从源码启动
+## Windows 4.7.1 审核候选
 
-1. 从 Microsoft 安装 .NET SDK 8.0.419 和 WebView2 Evergreen Runtime。从 Python 官方下载 Windows x64 的 CPython 3.12 嵌入式 ZIP，解压到从源码构建生成的 `publish\runtime` 中。运行前确认其中存在 `python.exe` 与同版本标准库。无需全局修改 PATH。
-2. 在源码根目录执行 `dotnet publish desktop/Zhixing.csproj -c Release -r win-x64 --self-contained true -o publish`。工程固定 WebView2 SDK 1.0.4402.50，由 NuGet 恢复。
-3. 从源码根目录把 `app` 与 `题库` 目录复制到 `publish` 下。确认 `publish\知行.exe`、`publish\runtime\python.exe`、`publish\app\gui.py` 与 `publish\题库\自编题.json` 就位。
-4. 双击 `publish\知行.exe`，在独立窗口完成首次设置。默认无边框全屏，F11 往返，也可以用右上角的退出全屏按钮。Alt+F4 走正常退出流程。
-5. 根据所选语言自行提供编译或解释工具。C/C++ 使用本机 Visual Studio C++ 工具或兼容编译器，Java 需要 JDK，JavaScript 需要 Node.js，Python 使用上面提供的 CPython。语义补全还依赖对应分析组件。公开源码未随附 Jedi、Parso、TypeScript、Java 分析器及预编译原生启动守门程序。可直接使用轻量编辑功能，Windows 评测回退到带进程约束的 Python 守门程序。评测进程约束不构成完整隔离，只运行可信代码。
-
-首次运行建议新建独立目录，避免覆盖私用版及其题库。卸载前先正常退出，备份 `workspace` 和自编题库，再删除自己创建的程序目录与快捷方式。若需移除 WebView2 本应用缓存，目录为 `%LOCALAPPDATA%\Zhixing\DesktopWebView2`，同一用户下的其他知行副本可能共用该目录。
+浏览器版使用同一知行练习服务，支持沙箱评测、累计计时、本地模型暂停和进度。安装、离线构建和原生客户端构建见 [Windows 构建](docs/BUILD.md)。
 
 ## 数据与联网
 
@@ -28,4 +22,6 @@
 
 ## 许可
 
-项目源码公开供查看。仓库未声明授予项目的通用开源许可证。Windows 运行库、WebView2、Ollama、模型和其他工具由各自权利人按其许可提供。相关模型与 Ollama 许可文本见 `app/licenses`。
+公开版中经确认可授权的自有代码采用 [MIT](LICENSE)，版权声明为 Copyright (c) 2026 gechengli。第三方材料按各自许可。私人题库、个人进度和模型权重不在授权范围内，也不随包分发。
+
+参见 [外部依赖通知](THIRD-PARTY-NOTICES.md)、[隐私说明草稿](docs/PRIVACY.md) 和 [Code signing policy（草稿）](docs/CODE-SIGNING.draft.md)。

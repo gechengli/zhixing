@@ -7,7 +7,7 @@ import threading
 import urllib.request
 from pathlib import Path
 
-CURRENT = '4.7'
+CURRENT = '4.7.1'
 REPOSITORY = None
 TIMEOUT = 4
 MAX_RESPONSE = 256 * 1024

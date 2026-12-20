@@ -112,7 +112,7 @@ function show(v){
  if(s.status==='graded')return result();
  if(s.status==='sealed'){
    app.innerHTML='<section><h1>'+(s.reason==='timeout'?'时间到，已自动交卷':'已交卷')+'</h1>'+
-    (s.retry?'<p>上次评分未完成。请确认编译器可用后重新评分。</p>'+button('retry','重新评分'):
+    (s.retry?'<p>'+esc(s.gradingError||'上次评分未完成。请确认安全沙箱和编译器可用后重新评分。')+'</p>'+button('retry','重新评分'):
     '<p>正在统一评测 C11 代码，请稍候。</p>')+'</section>';
    if(s.retry)$('retry').onclick=()=>action('retry',{attempt:s.attempt});else tickTimer=setTimeout(()=>action('status'),800)
  }else action('list')
@@ -125,7 +125,7 @@ async function action(op,data){
 function list(){
  app.innerHTML='<div class="row"><small>深夜实验台　/　C11</small>'+button('home','返回练习室')+'</div><h1>选择一份试卷</h1>'+
  '<p>120 分钟 · 26 题 · 100 分　个人自测，非学校监考。</p>'+
- '<div class="muted">20 道单选 × 2 分　/　2 道填空 × 2 空 × 5 分　/　4 道编程 × 10 分<br>整卷统一倒计时，关闭页面也会计时。到时提交已保存的答案。考试期间没有 AI 和对错提示。<br>仅提交本人可信代码，交卷后会在本机运行。每道编程题须通过全部测试。填空按参考写法和已收录的等价式判分。</div>'+
+ '<div class="muted">20 道单选 × 2 分　/　2 道填空 × 2 空 × 5 分　/　4 道编程 × 10 分<br>整卷统一倒计时，关闭页面也会计时。到时提交已保存的答案。考试期间没有 AI 和对错提示。<br>交卷后在 Windows 安全沙箱内编译和运行代码。每道编程题须通过全部测试。填空按参考写法和已收录的等价式判分。</div>'+
  '<div class="cards">'+s.papers.map((p,i)=>'<article><strong>0'+(i+1)+' / '+p.id.slice(-1)+'</strong><h2>'+esc(p.title)+'</h2><p>'+esc(p.description)+'</p>'+button(p.id,'开始 '+p.id.slice(-1)+' 卷　→','primary')+'</article>').join('')+'</div>'+
  '<section><h2>模拟成绩</h2>'+(s.scores.map(v=>'<p class="row"><span>'+esc(v.paper)+'　'+new Date(v.submittedAt).toLocaleString()+'</span><b>'+v.score+' 分</b></p>').join('')||'<span class="muted">完成一份试卷后，成绩会单独保存在这里。</span>')+
  (s.scores.length?button('latest','查看最近一次解析'):'')+'</section>';
@@ -151,7 +151,7 @@ function cards(){
  }).join('')+'</div></div>').join('')+'<small>绿色已答 · 灰色未答 · 橙点标记</small>'+button('submit','交卷','primary');
  for(const b of document.querySelectorAll('[data-pos]'))b.onclick=()=>move(Number(b.dataset.pos));
  $('submit').onclick=()=>{
-  if(confirm('还有 '+(26-qs.filter(answered).length)+' 题未答完。确定整卷交卷并在本机评测代码？'))saveNow(true)
+  if(confirm('还有 '+(26-qs.filter(answered).length)+' 题未答完。确定整卷交卷并在安全沙箱内评测代码？'))saveNow(true)
  }
 }
 function move(i){s.pos=i;render();changed(true);window.scrollTo(0,0)}

@@ -645,7 +645,7 @@ body.cprog{--bg:#10141d;--card:#171e2a;--accent:#6aa8ff;--teal:#6aa8ff;--gray:#a
 <div id="warning" class="warn" hidden></div><main id="app"></main>
 <footer class="bar"><span>本地评测 · 进度保存在 workspace 中。使用完请点击“退出服务”。
 </span><button class="link" data-do="backup">使用说明与备份</button></footer>
-<dialog id="modal"><div class="bar"><h2>使用说明与备份</h2><button class="sm" data-do="close">关闭</button></div><p>从首页选择题型。选择与填空提交后查看解析。编程题请点击题目 → 进入 IDE 模式。右侧写代码，下方输入数据并运行，自测不会计分。只有提交评测计入记录，编11 和编17 须自评方法。程序以本机权限运行，请只运行自己编写的代码。</p><p>旧版请先导出 JSON 再在这里导入。进度及内置草稿在 workspace/progress.json，外部 .c 文件需另外保留。导入不改动外部文件。</p>
+<dialog id="modal"><div class="bar"><h2>使用说明与备份</h2><button class="sm" data-do="close">关闭</button></div><p>从首页选择题型。选择与填空提交后查看解析。编程题请点击题目 → 进入 IDE 模式。右侧写代码，下方输入数据并运行，自测不会计分。只有提交评测计入记录，编11 和编17 须自评方法。编译和运行均需 Windows 安全隔离；无法启动隔离时拒绝执行。</p><p>旧版请先导出 JSON 再在这里导入。进度及内置草稿在 workspace/progress.json，外部 .c 文件需另外保留。导入不改动外部文件。</p>
 <div id="check"></div><p>导出的 JSON 含代码和答题记录，请自行保管。导入会替换当前记录，建议先备份。只导入自己保存的文件。</p><div class="row"><button class="primary" data-do="export">导出备份</button><button data-do="import">导入备份</button><input id="file" type="file" hidden accept=".json,application/json"></div><p id="importNote" role="status"></p></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
@@ -687,8 +687,8 @@ function unavailable(msg){$('warning').hidden=false;$('warning').textContent=msg
 const token=location.hash.slice(1);
 let compiler='',rev='',dirty=false,writing=null,scheduled,busy=false,connected=false;
 const reports=new Map(), external=new Set();
-async function api(action,data={}){
- let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},body:JSON.stringify({action,...data}),cache:'no-store',credentials:'omit',redirect:'error'});
+async function api(action,data={},keepalive=false){
+ let r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Session':token},body:JSON.stringify({action,...data}),keepalive,cache:'no-store',credentials:'omit',redirect:'error'});
  let z=await r.json();if(!r.ok||z.error)throw Error(z.error||'启动会话无效，请从启动器重新打开。');return z
 }
 async function boot(){
@@ -795,7 +795,7 @@ function oldStatus(a){
 }
 
 
-let query='',kind='',topic='',difficulty='',sessionTrusted=false;
+let query='',kind='',topic='',difficulty='';
 let view='home',focusRecord=null,recordFilter='',storedId=null;
 const urlState=()=>state.oj??={logs:[],view:'list',seq:0};
 const mode=q=>languages[language(q)];
@@ -878,7 +878,7 @@ function statement(q){
  '<div class="tabLine"><span>题目描述</span>'+btn('send','提交答案','bare')+back+'</div></div>'+
  '<div class="problemGrid"><article class="darkcard prose">'+paperText(q,false)+'</article>'+
  '<aside><section class="darkcard infocard">'+bar('<b>题目编号</b><span>'+pid(q)+'</span>')+bar('<b>本套难度</b>'+rating(q))+'<p class="difficultyReason">'+(q.parent?'同类练习 · '+esc(topics[q.topic]):esc(ratings[q.id][1]))+'</p>'+bar('<b>主知识点</b><span>'+esc(topics[q.topic])+'</span>')+
- info('每轮限 20 分钟，首次进入编辑器开始计时。离开不暂停，超时计错并保留草稿。')+bar('<b>测试点</b><span>'+countPoints(q)+' 个</span>')+bar('<b>近期最佳</b><span>'+(score?score.join(' / ')+' 点':'暂无')+'</span>')+bar('<b>当前状态</b>'+label(statusOf(q)))+
+ info('每轮累计作答 20 分钟。进入编辑器计时，离开暂停，超时计错并保留草稿。')+bar('<b>测试点</b><span>'+countPoints(q)+' 个</span>')+bar('<b>近期最佳</b><span>'+(score?score.join(' / ')+' 点':'暂无')+'</span>')+bar('<b>当前状态</b>'+label(statusOf(q)))+
  '<div class="lineLinks">'+btn('mylogs',svg('clock')+'提交记录','bare',q.id)+btn('send',svg('code')+'开始作答','bare')+'</div></section>'+
  '<section class="darkcard"><h2>标签</h2>'+tagHtml(q)+'</section>'+
  (items[0]?.serial?'<section class="darkcard"><h2>最近提交</h2>'+items.filter(z=>z.serial).slice(0,3).map(z=>bar(btn('openLog','#'+z.serial+' · '+languageName(z),'bare',z.serial)+label(verdict(z)))).join('')+'</section>':'')+
@@ -907,7 +907,7 @@ function shell(q,z,content){
  return '<div class="localShell '+(z?'recordShell':'ideShell')+'"><nav class="slimCrumb" aria-label="当前位置">'+
  '<span class="codeMark">'+svg('code')+'</span>'+
  (z?btn('alllogs','评测记录','bare')+'<span>/</span> #'+z.serial:btn('bank','题目列表','bare')+'<span>/</span> '+btn('leave',pid(q),'bare'))+
- '<div id="examTimer" title="本轮限时 20 分钟，离开不暂停，超时计错"><span class="roundLabel"></span><time role="timer">同步中</time><button type="button" hidden></button></div>'+
+ '<div id="examTimer" title="本轮累计作答 20 分钟，离开代码编辑页暂停，超时计错"><span class="roundLabel"></span><time role="timer">同步中</time><button type="button" hidden></button></div>'+
  '</nav><nav class="slimRail" aria-label="快捷入口">'+tool('bank','题目列表','book')+tool('alllogs','评测记录','clock')+tool('transfer','举一反三','mistake',q.parent||q.id)+tool('home','返回首页','home')+
  '<hr>'+tool('backup','数据备份','disk')+'</nav>'+content+'</div>'
 }
@@ -1769,11 +1769,11 @@ function timerEntry(id){
  return rounds.get(id)
 }
 function remaining(t){
- return Math.max(0,t.left-(performance.now()-t.sync))
+ return Math.max(0,(t.left??0)-(t.running?performance.now()-t.sync:0))
 }
 function canRun(q){
  const t=rounds.get(q.id);
- return t?.status==='active'&&!t.checking&&!t.wait&&remaining(t)>0
+ return t?.status==='active'&&t.running&&!t.checking&&!t.wait&&remaining(t)>0
 }
 function timeoutRecord(q,snapshot,late=false){
  if(!snapshot||snapshot.status!=='expired'||!snapshot.attempt||snapshot.checking||!Number.isFinite(snapshot.deadline))return false;
@@ -1801,6 +1801,7 @@ function timerUI(q,t){
  else if(t.status==='active'){
   value=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
   if(left<=0){tag='pending';detail='核对中'}
+  else if(!t.running)detail='已暂停';
   else if(left<=120000){tag='urgent';detail='最后 2 分钟'}
   else detail='作答剩余'
  }else value='同步中';
@@ -1822,11 +1823,11 @@ function timerUI(q,t){
 }
 function updateRound(q,s,late=false){
  if(!s||s.id&&s.id!==q.id||!['active','expired','passed'].includes(s.status)||!s.attempt||
-    !Number.isFinite(s.serverNow)||!Number.isFinite(s.deadline))throw Error('计时数据无效');
+    !Number.isFinite(s.serverNow)||!Number.isFinite(s.left))throw Error('计时数据无效');
  const t=timerEntry(q.id),now=performance.now();
  t.seq++;t.wait=false;t.loading=false;
- Object.assign(t,{status:s.status,attempt:s.attempt,checking:!!s.checking,left:Math.max(0,s.deadline-s.serverNow),sync:now});
- t.next=s.status==='active'?now+(t.checking?800:Math.min(30000,Math.max(250,t.left))):Infinity;
+ Object.assign(t,{status:s.status,attempt:s.attempt,checking:!!s.checking,left:s.left,running:s.running&&editorId===q.id,sync:now});
+ t.next=s.status==='active'?now+Math.min(800,Math.max(200,t.left)):Infinity;
  if(s.status==='expired'&&archive(q,{status:'TIMEOUT',snapshot:s,late})){
   flush();
   if(view==='list'&&state.type==='编'&&$('catalog'))$('catalog').innerHTML=listRows();
@@ -1834,26 +1835,43 @@ function updateRound(q,s,late=false){
  }
  timerUI(q,t)
 }
-async function syncRound(q,op='status',hold=false){
+const timerOwner=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+let timerSequence=0, editorId='', submittedId='';
+function timerRequest(id,op,keepalive=false){
+ return api('timer',{id,op,owner:timerOwner,seq:++timerSequence},keepalive)
+}
+async function syncRound(q,op='pulse',hold=false){
  const t=timerEntry(q.id);
- if(t.loading||q.id===runningId)return;
+ if(editorId!==q.id||submittedId===q.id||t.loading)return;
  const n=++t.seq;
  t.loading=true;t.wait=hold;timerUI(q,t);
  try{
-  let s=await api('timer',{id:q.id,op});
-  if(t.seq!==n)return;
-  if(s.status==='inactive'&&op==='status'&&view==='send'&&current().id===q.id){
-   s=await api('timer',{id:q.id,op:'start'});
-   if(t.seq!==n)return
-  }
-  updateRound(q,s)
+  const s=await timerRequest(q.id,op);
+  if(t.seq===n&&editorId===q.id)updateRound(q,s)
  }catch{
   if(t.seq!==n)return;
-  t.loading=t.wait=false;t.status='error';t.next=performance.now()+5000;
+  t.loading=t.wait=t.running=false;t.status='error';t.next=performance.now()+1000;
   timerUI(q,t)
  }
 }
+function editorPresence(hidden=document.hidden){
+ const next=!hidden&&view==='send'&&$('code')?current().id:'';
+ if(next===editorId)return;
+ const old=editorId;
+ editorId=next;
+ if(old){
+  const t=timerEntry(old);
+  t.seq++;t.loading=t.wait=false;t.left=remaining(t);t.running=false;
+  timerRequest(old,'pause',true).catch(()=>{});
+ }
+ if(next){
+  const t=timerEntry(next);
+  t.seq++;t.loading=false;
+  syncRound(current(),'enter',true);
+ }
+}
 function attachRound(){
+ editorPresence();
  const q=current(),el=$('examTimer');if(!el)return;
  if(view!=='send'&&!rounds.has(q.id)){el.hidden=true;return}
  const t=timerEntry(q.id);
@@ -1862,21 +1880,23 @@ function attachRound(){
   const retry=['expired','passed'].includes(t.status);
   if(retry&&!confirm('开始新一轮 20 分钟作答？将保留当前草稿和历次记录。'))return;
   if(retry){reports.delete(q.id);displayRun(q,null)}
-  await syncRound(q,retry?'retry':'status',true)
+  await syncRound(q,retry?'retry':'enter',true)
  };
- timerUI(q,t);
- if(view==='send')syncRound(q,'status',true)
+ timerUI(q,t)
 }
-function tickRounds(resume=false){
- for(const [id,t] of rounds){
-  const q=by.get(id);if(!q)continue;
-  if(!t.loading&&runningId!==id&&(performance.now()>=t.next||resume&&t.status==='active'))syncRound(q,'status',resume);
-  if($('examTimer')&&current().id===id)timerUI(q,t)
+function tickRounds(){
+ if(editorId){
+  const q=by.get(editorId),t=rounds.get(editorId);
+  if(q&&t){
+   if(performance.now()>=t.next)syncRound(q,t.status==='error'?'enter':'pulse');
+   timerUI(q,t)
+  }
  }
 }
-setInterval(()=>tickRounds(),200);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)tickRounds(true)});
-window.addEventListener('pageshow',e=>{if(e.persisted)tickRounds(true)});
+setInterval(tickRounds,200);
+document.addEventListener('visibilitychange',()=>editorPresence());
+window.addEventListener('pagehide',()=>editorPresence(true));
+window.addEventListener('pageshow',()=>editorPresence());
 function manualEntry(c){
  function reject(e){e.preventDefault();e.stopImmediatePropagation();notice('手写练习：代码区不接受粘贴或拖放。')}
  for(const event of ['paste','drop'])c.addEventListener(event,reject,true);
@@ -1990,17 +2010,17 @@ async function perform(act,q,v){
   let seedText=act==='submitCode'?String(d.seed??'').trim():'';
   if(seedText&&!/^\d{1,10}$/.test(seedText))throw Error('种子请填非负整数。');
   let seed=seedText?Number(seedText):newSeed();
-  if(!code.trim())throw Error('请先在编辑器中写代码。');if(!sessionTrusted){
-   if(!confirm('仅运行自己编写并检查过的程序。代码以你的本机权限运行，没有安全沙箱。确认本次会话继续？'))return;
-   sessionTrusted=true
-  }
+  if(!code.trim())throw Error('请先在编辑器中写代码。');
   if(!canRun(q)){tickRounds();return notice('本轮不可运行，请查看计时状态。')}
   runningId=id;const clock=timerEntry(id);clock.seq++;clock.loading=false;
   lockRun(true);const stdin=act==='sample'?q.io[+v][0]:$('stdin').value;
   displayRun(q,{pending:act==='submitCode'?'正在评测 '+countPoints(q)+' 个测试点…':act==='sample'?'正在运行样例 #'+(+v+1)+'…':'正在运行当前输入…'});
   const sampleIndex=act==='sample'?+v:q.io.findIndex(([x])=>x===stdin);
   const action=act==='submitCode'?'submit':sampleIndex<0?'custom':'sample';
-  let z=await judgeWithProgress(action,{id,code,seed,lang,stdin,...(action==='sample'?{sampleIndex}:{})},q);
+  if(action==='submit'){
+   submittedId=id;clock.left=remaining(clock);clock.running=false;timerUI(q,clock)
+  }
+  let z=await judgeWithProgress(action,{id,code,seed,lang,stdin,timerOwner,...(action==='sample'?{sampleIndex}:{})},q);
   const snapshot=z.timer;delete z.timer;
   if(z.timedOut){
    updateRound(q,snapshot);reports.delete(id);displayRun(q,null);await flush();return
@@ -2019,7 +2039,8 @@ async function perform(act,q,v){
   busy=false;
   if(running){
    const started=runningId===id;runningId='';lockRun(false);
-   if(started)syncRound(q)
+   const submitted=submittedId===id;submittedId='';
+   if(started&&editorId===id)syncRound(q,submitted?'enter':'pulse')
   }
  }
 }
@@ -2053,7 +2074,7 @@ $('file').onchange=async e=>{
  try{
  let obj=verify(JSON.parse((await f.text()).replace(/^\uFEFF/,'')));
  if(!confirm('备份中有 '+obj.history.length+' 次记录，确定替换当前 '+state.history.length+' 次记录及草稿？'))return;
- state=obj;blocked=!connected;reports.clear();external.clear();sessionTrusted=false;restoreView();query=topic=kind=difficulty=recordFilter='';save();await flush();$('modal').close();filter='待重做';draw();notice('已恢复 '+state.history.length+' 次答题记录')
+ state=obj;blocked=!connected;reports.clear();external.clear();restoreView();query=topic=kind=difficulty=recordFilter='';save();await flush();$('modal').close();filter='待重做';draw();notice('已恢复 '+state.history.length+' 次答题记录')
  }catch{$('importNote').textContent='备份无效或版本不符，请使用本程序导出的 JSON 文件。'}
 }
 app.addEventListener('input',e=>{
@@ -2438,7 +2459,7 @@ async function manageDB(act){
    link.download=name+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),10000);return
   }
   if(!preview||preview.name!==name)return;
-  const r=await api('bankUpdate',preview);useDB(r.catalog);preview=null;reports.clear();sessionTrusted=false;
+  const r=await api('bankUpdate',preview);useDB(r.catalog);preview=null;reports.clear();
   $('dbPreview').innerHTML='';$('dbMsg').textContent=name+'已生效。新增 '+r.added.length+'，更新 '+r.changed.length+'。原有进度已保留。'
  }catch(err){$('dbMsg').textContent=err.message}finally{busy=false}
 }
