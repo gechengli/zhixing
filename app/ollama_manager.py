@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import tempfile
+import urllib.error
 import threading
 import time
 import urllib.request
@@ -54,9 +54,12 @@ class HTTPSRedirect(urllib.request.HTTPRedirectHandler):
             raise ReviewError('模型镜像跳转协议异常')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def _fetch(digest):
+def _fetch(digest,offset=0):
     direct=urllib.request.build_opener(urllib.request.ProxyHandler({}),HTTPSRedirect())
-    return direct.open(REGISTRY+digest,timeout=25)
+    req=urllib.request.Request(REGISTRY+digest)
+    if offset:
+        req.add_header('Range',f'bytes={offset}-')
+    return direct.open(req,timeout=25)
 
 class Manager:
     def __init__(self, submitted, root=ROOT):
@@ -67,6 +70,7 @@ class Manager:
         self.close_job=None
         self.port=None
         self.lock=threading.RLock()
+        self.checked=set()
         self.installer=threading.Lock()
         atexit.register(self.close)
 
@@ -78,14 +82,108 @@ class Manager:
         manifest(tier)
         return self.root/'models/manifests/registry.ollama.ai/library/qwen2.5-coder'/tier
 
-    def installed(self,tier):
-        path=self._modelpath(tier)
-        blobs=self.root/'models/blobs'
+    def verified(self,path,item,check=lambda:None):
         try:
-            return path.read_bytes()==manifest(tier) and all(
-                (blobs/l['digest'].replace(':','-')).stat().st_size==l['size'] for l in layers(tier))
+            st=path.stat()
+            if st.st_size!=item['size']:
+                return False
+            key=(path,st.st_ino,st.st_mtime_ns,st.st_size,item['digest'])
+            if key not in self.checked:
+                h=hashlib.sha256()
+                with path.open('rb') as f:
+                    while block:=f.read(1024*1024):
+                        check()
+                        h.update(block)
+                if h.hexdigest()!=item['digest'][7:]:
+                    return False
+                self.checked.add(key)
+            return True
+        except FileNotFoundError:
+            return False
+
+    def installed(self,tier):
+        try:
+            return self._modelpath(tier).read_bytes()==manifest(tier) and all(
+                self.verified(self.blob(i),i) for i in layers(tier))
         except OSError:
             return False
+
+    def blob(self,item):
+        return self.root/'models/blobs'/item['digest'].replace(':','-')
+
+    def available(self,tier):
+        count=0
+        for i in layers(tier):
+            dest=self.blob(i)
+            if self.verified(dest,i):
+                count+=i['size']
+            else:
+                part=dest.with_suffix('.zxpart')
+                if part.exists() and part.stat().st_size<=i['size']:
+                    count+=part.stat().st_size
+        return count
+
+    def transfer(self,item,check,report):
+        dest=self.blob(item)
+        size=item['size']
+        if self.verified(dest,item,check):
+            return
+        part=dest.with_suffix('.zxpart')
+        offset=part.stat().st_size if part.exists() else 0
+        if offset==size and self.verified(part,item,check):
+            check()
+            part.replace(dest)
+            return
+        if offset>=size:
+            part.unlink(missing_ok=True)
+            offset=0
+        while True:
+            check()
+            try:
+                response=_fetch(item['digest'],offset)
+            except urllib.error.HTTPError as e:
+                if not offset or e.code not in (400,403,405,416,501):
+                    raise
+                e.close()
+                offset=0
+                continue
+            with response as r:
+                check()
+                if r.status==200:
+                    offset=0
+                elif (r.status!=206 or not offset or
+                      r.headers.get('Content-Range')!=f'bytes {offset}-{size-1}/{size}'):
+                    if offset:
+                        offset=0
+                        continue
+                    raise ReviewError('下载范围异常')
+                if int(r.headers.get('Content-Length',size-offset))!=size-offset:
+                    if offset:
+                        offset=0
+                        continue
+                    raise ReviewError('下载长度异常')
+                with part.open('ab' if offset else 'wb') as f:
+                    report(offset)
+                    while block:=r.read(256*1024):
+                        check()
+                        offset+=len(block)
+                        if offset>size:
+                            raise ReviewError('下载数据过长')
+                        f.write(block)
+                        report(offset)
+                if offset!=size:
+                    raise ReviewError('下载中断')
+                if self.verified(part,item,check):
+                    check()
+                    part.replace(dest)
+                    st=dest.stat()
+                    self.checked.add((dest,st.st_ino,st.st_mtime_ns,size,item['digest']))
+                    return
+                part.unlink(missing_ok=True)
+                report(0)
+                if r.status!=206:
+                    raise ReviewError('下载校验失败')
+                offset=0
 
     def install(self,tier,confirmed_bytes,accepted_license,cancel,progress=lambda done,total:None):
         self._gate()
@@ -100,39 +198,17 @@ class Manager:
         try:
             blobs=self.root/'models/blobs'
             blobs.mkdir(parents=True,exist_ok=True)
-            done=0
-            for item in items:
+            def check():
                 self._gate()
                 if cancel.is_set():
-                    raise ReviewError('已取消')
-                digest=item['digest']
-                dest=blobs/digest.replace(':','-')
-                if not (dest.is_file() and dest.stat().st_size==item['size'] and sha(dest)==digest[7:]):
-                    with tempfile.NamedTemporaryFile(dir=blobs,delete=False) as f:
-                        temp=Path(f.name)
-                    try:
-                        count=0
-                        h=hashlib.sha256()
-                        with _fetch(digest) as resp,temp.open('wb') as f:
-                            while block:=resp.read(1024*1024):
-                                self._gate()
-                                if cancel.is_set():
-                                    raise ReviewError('已取消')
-                                count+=len(block)
-                                if count>item['size']:
-                                    raise ReviewError('下载内容长度异常')
-                                h.update(block)
-                                f.write(block)
-                                progress(done+count,total)
-                        if count!=item['size'] or h.hexdigest()!=digest[7:]:
-                            raise ReviewError('下载内容校验失败')
-                        temp.replace(dest)
-                    finally:
-                        temp.unlink(missing_ok=True)
+                    raise ReviewError('已停止')
+            done=0
+            for item in items:
+                check()
+                self.transfer(item,check,lambda n:progress(done+n,total))
                 done+=item['size']
-            self._gate()
-            if cancel.is_set():
-                raise ReviewError('已取消')
+                progress(done,total)
+            check()
             path=self._modelpath(tier)
             path.parent.mkdir(parents=True,exist_ok=True)
             temp=path.with_suffix('.part')

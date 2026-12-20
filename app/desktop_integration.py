@@ -25,6 +25,9 @@ class Desktop:
         self.exam = None
         self.cancel = threading.Event()
         self.download = {'state':'idle'}
+        self.task_path=service.HOME/'model-download.json'
+        self.worker=None
+        self.quitting=False
         self.preview = None
         self.context = threading.local()
         self.local = ollama_manager.Manager(self.local_permission)
@@ -44,6 +47,44 @@ class Desktop:
         self.mode = settings.get('mode','off') if self.accepted else 'off'
         self.model = settings.get('model','') if self.accepted else ''
 
+        self.restored=False
+
+    def restore(self):
+        if self.restored:
+            return
+        try:
+            saved=json.loads(self.task_path.read_bytes())
+            card=next(c for c in ollama_manager.cards() if c['name']==saved['model'])
+            tier=card['id']
+            state=saved['state']
+            if self.local.installed(tier):
+                state='done'
+            elif state=='cancelling':
+                state='cancelled'
+            elif state not in ('failed','cancelled'):
+                state='paused'
+            self.download=dict(model=card['name'],state=state,total=card['bytes'],
+                               done=self.local.available(tier))
+        except (OSError,ValueError,TypeError,KeyError,StopIteration):
+            pass
+
+        self.restored=True
+
+    def record(self,state):
+        self.download=dict(self.download,state=state)
+        self.s.atomic(self.task_path,json.dumps(self.download).encode())
+
+    def active(self):
+        return self.download['state'] in ('running','pausing','cancelling')
+
+    def stop_download(self,cancel=False):
+        with self.lock:
+            if self.download['state']=='running':
+                self.cancel.set()
+                self.record('cancelling' if cancel else 'pausing')
+            elif cancel and self.download['state'] in ('paused','failed'):
+                self.record('cancelled')
+
     def in_progress(self):
         return self.answering or bool(self.exam and self.exam.poll())
 
@@ -62,6 +103,8 @@ class Desktop:
         return result
 
     def status(self):
+        with self.lock:
+            self.restore()
         state = self.online.handle(dict(action='onlineReview',op='status'))
         return dict(required=not self.accepted, agreementText=AGREEMENT_TEXT,
                     version=self.version, mode=self.mode, selectedModel=self.model,
@@ -75,23 +118,46 @@ class Desktop:
 
     def start_download(self,data):
         card=next((item for item in self.cards() if item['name']==data.get('model')),None)
-        if (not card or not card['downloadable'] or data.get('bytes')!=card['bytes']
-                or data.get('accepted') is not True or self.download['state']=='running'):
-            raise ValueError('请核对模型许可、大小和安装位置。')
+        if (not card or not card['downloadable'] or card['installed'] or data.get('bytes')!=card['bytes']
+                or data.get('accepted') is not True or self.active() or self.quitting or self.blocked()
+                or (self.download['state']=='paused' and self.download['model']!=card['name'])):
+            raise ValueError('请核对模型许可、大小和当前任务。')
         self.cancel=threading.Event()
         def progress(done,total):
-            self.download=dict(state='running',done=done,total=total)
+            with self.lock:
+                self.download=dict(self.download,done=done,total=total)
         def install():
-            self.context.authorized = True
+            self.context.authorized=True
             try:
                 self.local.install(card['id'],card['bytes'],True,self.cancel,progress)
-                self.download=dict(state='done')
+                result='done'
             except Exception:
-                self.download=dict(state='cancelled' if self.cancel.is_set() else 'failed')
+                result='failed'
             finally:
                 self.context.authorized=False
-        progress(0,card['bytes'])
-        threading.Thread(target=install,daemon=True).start()
+            with self.lock:
+                if result!='done' and self.cancel.is_set():
+                    result='cancelled' if self.download['state']=='cancelling' else 'paused'
+                try:
+                    self.record(result)
+                finally:
+                    lease.close()
+        import msvcrt
+        lease=self.task_path.with_suffix('.lock').open('a+b')
+        try:
+            msvcrt.locking(lease.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            lease.close()
+            raise ValueError('另一窗口正在下载模型。')
+        self.download=dict(model=card['name'],done=self.local.available(card['id']),total=card['bytes'])
+        self.worker=threading.Thread(target=install,daemon=True)
+        try:
+            self.record('running')
+            self.worker.start()
+        except Exception:
+            lease.close()
+            self.download=dict(self.download,state='failed')
+            raise
 
     def online_op(self,op,**fields):
         base = dict(action='onlineReview')
@@ -103,12 +169,14 @@ class Desktop:
         return self.online.handle(dict(**base,op=op,**fields))
 
     def configure(self,d):
+        with self.lock:
+            self.restore()
         op=d.get('op')
         if op=='status':
             return self.status()
-        if op=='cancelDownload':
-            self.cancel.set()
-            return {}
+        if op in ('cancelDownload','pauseDownload'):
+            self.stop_download(op=='cancelDownload')
+            return self.status()
         if op=='catalogCancel':
             self.catalog.cancel()
             return {}
@@ -226,13 +294,20 @@ class Desktop:
         exam=self.exam
         def regular_route(d):
             action=d['action']
+            if action=='updateAcquire':
+                return self.s.UPDATES.acquire_package(d,lambda:not self.quitting and not self.blocked() and not self.active())
+            if action=='updateExit':
+                with self.lock:
+                    if self.quitting or self.active() or self.blocked():
+                        raise ValueError('当前不能安排安装')
+                    return self.s.UPDATES.handle(action,d)
             if action=='studyView':
                 if d.get('view') not in ('answer','home','other'):
                     raise ValueError('未知页面。')
                 self.answering=d['view']=='answer'
                 self.online.invalidate()
                 if self.answering:
-                    self.cancel.set()
+                    self.stop_download()
                 return {}
             if action=='aiConfig':
                 return self.configure(d)
@@ -250,7 +325,13 @@ class Desktop:
             if action=='quit':
                 if self.s.REVIEW_BUSY.locked() or (exam.state and exam.state['status']=='sealed' and exam.worker and exam.worker.is_alive()):
                     raise ValueError('请等待评分或复盘完成。')
-                return regular(d)
+                with self.lock:
+                    self.skip_install=self.active() or self.blocked() or self.s.UPDATES.active.locked()
+                    result=regular(d)
+                    self.quitting=True
+                    return result
+            if self.quitting:
+                raise ValueError('正在退出')
             if action=='desktopSetup':
                 return dict(required=not self.accepted, version=self.version,
                             agreementText=AGREEMENT_TEXT if not self.accepted else '')
@@ -265,12 +346,12 @@ class Desktop:
                 raise ValueError('请先阅读并接受用户协议。')
             if action=='mock47' and d.get('op')=='start':
                 self.online.invalidate()
-                self.cancel.set()
+                self.stop_download()
             return exam.dispatch(regular_route,d)
         self.s.route=route
 
     def close(self):
-        self.cancel.set()
+        self.stop_download()
         self.catalog.clear()
         self.online.close()
         self.local.close()

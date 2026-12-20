@@ -629,7 +629,8 @@ body.cprog{--bg:#10141d;--card:#171e2a;--accent:#6aa8ff;--teal:#6aa8ff;--gray:#a
  <strong>有新版本 <span id="updateTag"></span></strong>
  <p id="updateNotes" style="white-space:pre-wrap"></p>
  <button id="updateDownload" type="button">下载更新</button>
- <button id="updateLater" type="button">稍后</button>
+ <button id="updateExit" type="button" disabled>退出后安装</button>
+ <button id="updateLater" type="button">稍后再说</button>
  <small id="updateError" role="status"></small>
 </aside>
 <dialog id="updateAbout">
@@ -2529,7 +2530,7 @@ const setupMarkup='<header class="zx-head"><span class="zx-logo"></span><span>�
  '<fieldset class="zx-modes"><legend class="zx-sr">复盘方式</legend>'+setupModes.map(([id,name,description,meta])=>
  '<label class="zx-card"><span class="zx-card-title"><input type="radio" name="zxMode" value="'+id+'" '+(id==='off'?'checked':'')+'><b>'+name+'</b></span><span>'+description+'</span>'+
  meta.map((m,i)=>'<span class="zx-meta"><span>'+['联网','费用','本机占用','数据去向'][i]+'</span><span>'+m+'</span></span>').join('')+'</label>').join('')+'</fieldset>'+
- '<div id="zxLocal" class="zx-fields" hidden><h2>Ollama 模型</h2><div id="zxLocalModels"></div></div>'+
+ '<div id="zxTransfer" hidden style="padding:12px 0"></div><div id="zxLocal" class="zx-fields" hidden><h2>Ollama 模型</h2><div id="zxLocalModels"></div></div>'+
  '<div id="zxOnline" class="zx-fields" hidden><label>模型 <select id="zxPreset"></select></label><div id="zxOnlineDetails" hidden>'+
  '<p id="zxProvider"></p><a id="zxKeyLink" rel="noopener noreferrer" target="_blank">官方取 Key</a>'+
  '<div class="zx-grid"><label>接口地址 <input id="zxUrl" type="url" autocomplete="off"></label><label>模型 ID <input id="zxModel" autocomplete="off"></label></div>'+
@@ -2630,7 +2631,57 @@ async function zxOnlineAction(op){
   if(op==='finish')setupHost.close();
  });
 }
-function zxLocalModels(models){
+let zxGeneration=0;
+const zxSize=n=>n>=1073741824?(n/1073741824).toFixed(2)+' GiB':n>=1048576?(n/1048576).toFixed(2)+' MiB':n.toLocaleString()+' B';
+function zxLocalModels(models,d={}){
+ const generation=++zxGeneration, box=$('zxTransfer');
+ const chosen=$('zxLocalModels').querySelector('input:checked')?.value;
+ const active=x=>['running','pausing','cancelling'].includes(x.state);
+ box.replaceChildren();box.hidden=!d.model;
+ const send=data=>zxOperation(async()=>{
+   const r=await zxCall('aiConfig',data);
+   if(generation===zxGeneration)zxLocalModels(r.localModels,r.download);
+ });
+ const start=item=>{
+   if(confirm('同意 '+item.license+' 许可并下载 '+item.name+'（'+item.sizeLabel+'）？'))
+     send({op:'download',model:item.name,bytes:item.bytes,accepted:true});
+ };
+ if(d.model){
+   const title=document.createElement('strong'), bar=document.createElement('progress'), size=document.createElement('div');
+   title.setAttribute('role','status');bar.style.cssText='width:100%;height:18px;display:block;margin:6px 0';
+   bar.setAttribute('aria-label',d.model+' 下载进度');bar.max=d.total;
+   box.append(title,bar,size);
+   function show(x){
+     const pct=Math.floor(x.done*1000/x.total)/10;
+     title.textContent=x.model+' · '+({running:x.done===x.total?'正在校验':'下载中',paused:'已暂停',pausing:'正在暂停',cancelling:'正在取消',cancelled:'已取消',failed:'下载或校验失败',done:'已安装'})[x.state];
+     bar.value=x.done;
+     size.textContent=pct+'% · '+zxSize(x.done)+' / '+zxSize(x.total);
+     bar.setAttribute('aria-valuetext',size.textContent);
+   }
+   show(d);
+   const button=(text,fn)=>{
+     const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=fn;box.append(b);
+   };
+   if(d.state==='running')button('暂停下载',()=>send({op:'pauseDownload'}));
+   if(['paused','failed'].includes(d.state))button(d.state==='paused'?'继续下载':'重试',()=>start(models.find(m=>m.name===d.model)));
+   if(['running','paused','failed'].includes(d.state))button('取消下载',()=>send({op:'cancelDownload'}));
+   if(active(d)){
+     const note=document.createElement('small');note.textContent=' 关闭设置后继续下载，退出知行后需手动继续。';box.append(note);
+     const poll=async()=>{
+       if(generation!==zxGeneration||!setupHost.open)return;
+       try{
+         const r=await zxCall('aiConfig',{op:'status'});
+         if(generation!==zxGeneration||!setupHost.open)return;
+         if(!setupBusy&&(r.download.state!==d.state||r.download.model!==d.model)){
+           zxLocalModels(r.localModels,r.download);zxButtons();return;
+         }
+         show(r.download);note.textContent=' 关闭设置后继续下载，退出知行后需手动继续。';
+       }catch{note.textContent=' 暂时无法读取进度，正在重试。'}
+       setTimeout(poll,750);
+     };
+     setTimeout(poll,750);
+   }
+ }
  const host=$('zxLocalModels');host.replaceChildren();
  if(!models?.length){host.textContent='尚未检测到本机模型。';return}
  for(const item of models){
@@ -2643,22 +2694,9 @@ function zxLocalModels(models){
   details.append(summary,license);host.append(details);
   if(!item.installed&&item.downloadable){
    const download=document.createElement('button');download.type='button';download.textContent='下载 '+item.name;
-   download.onclick=()=>{if(confirm('同意 '+item.license+' 许可并下载 '+item.name+'（'+item.sizeLabel+'）？'))zxOperation(async()=>{
-    await zxCall('aiConfig',{op:'download',model:item.name,bytes:item.bytes,accepted:true});
-    const cancel=document.createElement('button');cancel.textContent='取消下载';
-    cancel.onclick=()=>zxCall('aiConfig',{op:'cancelDownload'});host.replaceChildren(cancel);
-    for(;;){
-     const status=await zxCall('aiConfig',{op:'status'});
-     const d=status.download;
-     if(d.state!=='running'){
-      zxLocalModels(status.localModels);
-      $('zxMessage').textContent=d.state==='done'?'下载完成。':d.state==='cancelled'?'下载已取消。':'下载未完成，请重试。';
-      break;
-     }
-     $('zxMessage').textContent='已下载 '+d.done+' / '+d.total+' 字节';
-     await new Promise(resolve=>setTimeout(resolve,750));
-    }
-   })};
+   if(d.model===item.name&&['paused','failed'].includes(d.state))continue;
+   download.disabled=active(d)||d.state==='paused';
+   download.onclick=()=>start(item);
    host.append(download);
   }
  }
@@ -2694,7 +2732,7 @@ async function zxOpen(settings,showProtocol=true){
    if(!$('zxAccept').checked)return;
    const d=await zxCall('acceptAgreement',{accepted:true,version:setupHost.dataset.version});
    zxPresets(d.providerPresets);zxSelectPreset('');zxProfiles(d.profiles);
-   zxLocalModels(d.localModels);zxPage('config');
+   zxLocalModels(d.localModels,d.download);zxPage('config');
   });
   $('zxBack').onclick=()=>{if(setupHost.dataset.required==='true')zxPage('protocol');else setupHost.close()};
   $('zxPreset').onchange=()=>{$('zxSaved').value='';zxSelectPreset($('zxPreset').value)};
@@ -2738,7 +2776,7 @@ async function zxOpen(settings,showProtocol=true){
  $('zxAccept').disabled=!settings.agreementText;
  $('zxAccept').parentElement.hidden=$('zxAccept').disabled;
  zxPresets(settings.providerPresets);
- zxProfiles(settings.profiles);zxLocalModels(settings.localModels);zxSelectPreset('');
+ zxProfiles(settings.profiles);zxLocalModels(settings.localModels,settings.download);zxSelectPreset('');
  const saved=setupMode==='online'&&!showProtocol?[...$('zxSaved').options].find(option=>option.profile?.id===settings.activeProfile):null;
  if(saved){$('zxSaved').value=saved.value;zxSelectPreset(saved.profile.preset,saved.profile)}
  for(const radio of setupHost.querySelectorAll('[name=zxLocalModel]'))radio.checked=radio.value===settings.selectedModel&&!radio.disabled;
@@ -2791,7 +2829,7 @@ const updateUX = (() => {
  const slot=$('updateNotice'), dialog=$('updateAbout'), result=$('updateResult');
  const toggle=$('updateAutomatic'), checkButton=$('updateCheck');
  const about=$('updateAboutOpen'), first=$('desktopFirstExercise');
- let prefs, offer, checking=false;
+ let prefs, offer, checking=false, acquiring=false;
  const idle=()=>connected && view==='home' && !busy && !state.session
     && (!window.zhixingUpdateIdle || window.zhixingUpdateIdle());
 
@@ -2808,27 +2846,35 @@ const updateUX = (() => {
    });
    if(!allowed && dialog.open)dialog.close();
    slot.hidden=!allowed || !offer || offer.dismissed;
+   $('updateDownload').disabled=acquiring||!!offer?.ready||checking;
+   $('updateDownload').textContent=acquiring?'下载与验证中…':offer?.ready?'已验证':'下载更新';
+   $('updateLater').disabled=acquiring;
+   $('updateExit').disabled=acquiring||checking||!offer?.ready||!!offer?.queued;
+   $('updateExit').title=offer?.ready?'仅限本次正常退出':'需要已下载并验证的 Windows 安装包';
+   $('updateExit').textContent=offer?.queued?'已选退出后安装':'退出后安装';
    $('updateTag').textContent=offer?.tag||'';
    $('updateNotes').textContent=offer?.notes||'';
  }
 
  async function check(automatic){
-   if(!idle() || checking || (automatic && !prefs?.auto))return;
+   if(!idle() || checking || acquiring || (automatic && !prefs?.auto))return;
    checking=true;
    checkButton.disabled=true;
    if(!automatic)result.textContent='正在检查…';
    try{
      const response=await api('updateCheck',{automatic});
      if(response.status==='new'){
+       if(!automatic)response.dismissed=false;
        offer=response;
+       $('updateError').textContent=response.queued?'已安排本次正常退出后安装。':response.ready?'已验证 Windows 安装包。':'尚无已验证的 Windows 安装包，无法安排退出安装。';
        if(idle()){
          result.textContent=response.dismissed?'已有新版，你已选择稍后提醒。':'发现新版 '+response.tag;
          if(!response.dismissed && dialog.open)dialog.close();
        }
      }else{
-       if(response.status==='current')offer=null;
+       if(['current','untrusted'].includes(response.status))offer=null;
        if(idle())result.textContent=({
-         current:'当前已是最新正式版。', disabled:'发行源尚未启用。',
+         untrusted:'版本清单验证失败，未下载更新。',current:'当前已是最新正式版。', disabled:'发行源尚未启用。',
          offline:'暂时无法检查更新，仍可继续练习。'
        })[response.status]||'正在检查。';
      }
@@ -2848,7 +2894,7 @@ const updateUX = (() => {
  };
  about.onclick=()=>{
    if(idle()){
-     result.textContent='';
+     result.textContent=prefs?.installation||'';
      dialog.showModal();
    }
  };
@@ -2858,26 +2904,46 @@ const updateUX = (() => {
    try{prefs={...prefs,...await api('updateAuto',{enabled:toggle.checked})};}
    catch{toggle.checked=prefs?.auto===true;result.textContent='无法保存设置。';}
  };
+ $('updateExit').onclick=async()=>{
+   if(!idle()||!offer?.ready||offer.queued)return;
+   const selected=offer;
+   try{
+     const r=await api('updateExit',{tag:selected.tag,confirmed:true});
+     if(!r.queued)throw Error();
+     selected.queued=true;
+     $('updateError').textContent='仅本次正常退出后安装。考试或下载期间退出将跳过。选择稍后再说可撤销。';
+   }catch{$('updateError').textContent='未安排安装，请检查安装包或稍后重试。'}
+   draw();
+ };
  $('updateLater').onclick=async()=>{
    if(!idle() || !offer)return;
    const selected=offer;
    try{
      await api('updateLater',{tag:selected.tag});
-     selected.dismissed=true;
+     selected.dismissed=true;$('updateError').textContent='';
      draw();
    }catch{$('updateError').textContent='无法保存稍后提醒，请重试。';}
  };
- $('updateDownload').onclick=()=>{
-   if(!idle() || !offer || offer.dismissed)return;
-   const bridge=window.chrome?.webview;
-   if(bridge)bridge.postMessage({action:'updateDownload',tag:offer.tag});
-   else $('updateError').textContent='请在知行桌面应用中打开下载页。';
+ $('updateDownload').onclick=async()=>{
+   if(!idle()||!offer||offer.dismissed||acquiring||checking||offer.ready)return;
+   const selected=offer;
+   if(!confirm('下载 '+offer.tag+' 的 Windows 更新包（'+zxSize(offer.size)+'）并验证签名？'))return;
+   acquiring=true;draw();
+   $('updateError').textContent='正在下载并验证，完成后可自行选择退出后安装。';
+   try{
+     const r=await api('updateAcquire',{tag:selected.tag,confirmed:true});
+     if(!r.ready||r.tag!==selected.tag)throw Error();
+     selected.ready=true;
+     $('updateError').textContent='安装包已验证。请选择退出后安装或稍后再说。';
+   }catch{$('updateError').textContent='下载或签名验证失败，当前版本未更改。'}
+   finally{acquiring=false;draw()}
  };
 
  return {draw, async boot(){
    try{
      prefs=await api('updatePrefs');
      $('updateCurrent').textContent=prefs.current;
+     if(prefs.installation)notice(prefs.installation);
      toggle.checked=prefs.auto;
      toggle.disabled=!prefs.enabled;
      if(prefs.auto && prefs.enabled)setTimeout(()=>check(true),3500);

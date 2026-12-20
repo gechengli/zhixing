@@ -231,4 +231,7 @@ if __name__=='__main__':
         finally:
             desktop.close()
             semantic.close()
+            if desktop.quitting:
+                UPDATES.finish(desktop.skip_install or desktop.blocked() or desktop.active()
+                               or desktop.worker is not None and desktop.worker.is_alive())
 
